@@ -1,0 +1,13 @@
+KIT DE TRAVAIL TASKD (backend) — à copier dans le dossier principal du projet
+
+Placement :
+  AGENTS.md                      -> à la RACINE du projet (C:\...\TaskD\AGENTS.md)
+  docs\ETAT_AVANCEMENT.md        -> C:\...\TaskD\docs\
+  docs\taskd-api-contract.openapi.yaml -> C:\...\TaskD\docs\
+  docs\prompts\*.md              -> C:\...\TaskD\docs\prompts\
+
+À ajouter toi-même dans docs\ :
+  Cahier_des_charges_TaskD_-_IWEY.pdf   (ton PDF)
+
+Ensuite : ouvre un terminal à la racine du projet, lance "opencode",
+puis suis docs\prompts\00-demarrage-audit.md.

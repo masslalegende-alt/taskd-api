@@ -1,0 +1,1 @@
+export const SELECT_RESPONSE_HOURS = 48;

@@ -1,0 +1,3 @@
+export const DEFAULT_OPEN_TASKS_PAGE_SIZE = 10;
+export const MAX_OPEN_TASKS_PAGE_SIZE = 50;
+export const SUMMARY_DESCRIPTION_LENGTH = 160;

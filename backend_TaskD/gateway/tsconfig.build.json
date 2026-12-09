@@ -1,0 +1,7 @@
+{
+  // Variante du tsconfig pour `pnpm build` : même réglages, mais sans les
+  // tests — le dossier dist/ ne doit contenir que le code exécuté.
+  // Le typecheck (`pnpm typecheck`) garde le tsconfig.json complet.
+  "extends": "./tsconfig.json",
+  "exclude": ["dist", "node_modules", "tests"]
+}

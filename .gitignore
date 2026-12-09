@@ -1,0 +1,11 @@
+# Fichiers d'environnement : seuls les modèles sans secret sont versionnés.
+**/.env
+**/.env.*
+!**/.env.example
+
+# Fichiers générés par les outils de développement et les builds.
+**/node_modules/
+**/dist/
+**/coverage/
+**/uploads/
+*.tsbuildinfo

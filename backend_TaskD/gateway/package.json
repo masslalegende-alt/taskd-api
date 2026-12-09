@@ -1,0 +1,21 @@
+{
+  "name": "gateway",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Passerelle unique vers auth-service (3001) et offer-service (3002)",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/src/server.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^6.0.2",
+    "vitest": "^4.1.2"
+  }
+}

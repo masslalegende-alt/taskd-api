@@ -1,0 +1,1611 @@
+openapi: 3.0.3
+info:
+  title: TaskD API — Identity & Offer domains
+  version: 0.1.0-draft
+  description: |
+    Contrat d'API entre le backend (identity-service + offer-service) et le frontend (taskd-web).
+    Le frontend n'appelle QUE la passerelle : toutes les routes sont sous `/api/v1`.
+
+    ## Conventions (à respecter des deux côtés)
+    - Code, routes et champs JSON en **anglais**. Les textes affichés restent en français dans les fichiers de traduction du front.
+    - L'API renvoie des **codes d'erreur stables** (`error.code`), jamais de phrases en français. Le front traduit le code en message.
+    - Identifiants : UUID. Dates : ISO 8601 avec fuseau (`2026-11-22T10:30:00Z`). Montants : **entiers en XOF** (pas de décimales).
+    - Authentification : cookie `taskd_session` (HttpOnly, Secure). Le front envoie `credentials: 'include'` et ne lit jamais le jeton.
+    - Pagination : `?page=1&page_size=10` -> réponse `{ items, page, page_size, total, has_more }`.
+    - Les bonnes réponses d'un quiz ne sont JAMAIS renvoyées à un candidat.
+    - `x-lot` indique le lot de livraison du cahier des charges (1 = MVP, 2 = Confiance, 3 = Croissance).
+    - `x-us` indique les user stories couvertes.
+
+    ## Points à valider avec l'équipe (marqués TODO dans le document)
+    1. `username` : généré par le serveur à l'inscription (le formulaire ne le demande pas) ?
+    2. Candidature sur une tâche avec quiz : créée en statut `pending_quiz` puis passée à `submitted` à la fin du quiz.
+    3. Un compte peut-il avoir les deux rôles (recommandé par le cahier des charges, point 9) ?
+  contact:
+    name: Backend — identity/offer
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local (passerelle via docker compose)
+tags:
+  - name: Auth
+  - name: Profile & CV
+  - name: Skills
+  - name: Offers
+  - name: Tasks
+  - name: Open tasks
+  - name: Applications
+  - name: Quiz
+
+paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Create an account (delegator or collaborator)
+      x-us: [US-03, US-04]
+      x-lot: 1
+      description: |
+        Crée le compte, démarre la session (cookie posé) et envoie l'email de confirmation.
+        Le mot de passe n'apparaît dans aucune réponse.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: Account created and session started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in with email or username
+      x-us: [US-05]
+      x-lot: 1
+      description: |
+        Erreurs possibles : `INVALID_CREDENTIALS` (identifiant inconnu OU mot de passe faux, même message),
+        `ACCOUNT_LOCKED` (5 échecs en 15 min, bloqué 15 min), `ACCOUNT_SUSPENDED`.
+        Session valable 7 jours d'inactivité.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, password]
+              properties:
+                identifier: { type: string, description: Email (insensible à la casse) or username, example: awa@example.com }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: Logged in (cookie set)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429':
+          description: Account locked after too many failures (`ACCOUNT_LOCKED`)
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds before next attempt }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Log out (invalidates the session server-side)
+      x-us: [US-05]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      responses:
+        '204': { description: Logged out }
+
+  /auth/active-role:
+    patch:
+      tags: [Auth]
+      summary: Change the active role of an account holding both roles
+      x-us: [US-06]
+      x-lot: 1
+      description: |
+        Change le rôle actif d'un compte qui possède les deux rôles.
+        Le rôle demandé doit être associé au compte, sinon ROLE_NOT_OWNED (403).
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [activeRole]
+              properties:
+                activeRole: { $ref: '#/components/schemas/Role' }
+      responses:
+        '200':
+          description: Active role changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  role: { $ref: '#/components/schemas/Role' }
+                  activeRole: { $ref: '#/components/schemas/Role' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /auth/password/forgot:
+    post:
+      tags: [Auth]
+      summary: Request a password reset email
+      x-us: [US-40]
+      x-lot: 1
+      description: Répond toujours 202, que l'email existe ou non (ne pas révéler les comptes).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '202': { description: Accepted }
+
+  /auth/password/reset:
+    post:
+      tags: [Auth]
+      summary: Set a new password with the emailed token
+      x-us: [US-40]
+      x-lot: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, new_password]
+              properties:
+                token: { type: string }
+                new_password: { type: string, format: password, description: 8+ chars, at least one letter and one digit }
+      responses:
+        '204': { description: Password changed, other sessions invalidated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /auth/email/verify:
+    post:
+      tags: [Auth]
+      summary: Confirm an email address with the token sent by email
+      x-us: [US-03]
+      x-lot: 1
+      description: |
+        Valide l'adresse email avec le jeton envoyé après l'inscription.
+        Jeton à usage unique, valable 24 heures.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        '204': { description: Email verified }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /me:
+    get:
+      tags: [Auth]
+      summary: Current user (used by the navigation bar and route guards)
+      x-us: [US-06]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /me/job-profiles:
+    get:
+      tags: [Profile & CV]
+      summary: List my job profiles (max 5)
+      x-us: [US-07]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: Ordered list (first = displayed title)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/JobProfile' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Profile & CV]
+      summary: Add a job profile (collaborator only)
+      x-us: [US-07]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 3, maxLength: 80 }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobProfile' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /me/job-profiles/{job_profile_id}:
+    parameters:
+      - { $ref: '#/components/parameters/JobProfileId' }
+    patch:
+      tags: [Profile & CV]
+      summary: Rename a job profile
+      x-us: [US-07]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, minLength: 3, maxLength: 80 }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobProfile' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    delete:
+      tags: [Profile & CV]
+      summary: Delete a job profile
+      x-us: [US-07]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /me/cv:
+    get:
+      tags: [Profile & CV]
+      summary: Get my CV
+      x-us: [US-08]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: My CV (empty object fields if never saved)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cv' }
+    put:
+      tags: [Profile & CV]
+      summary: Save the whole CV (replaces experiences and skills)
+      x-us: [US-08]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CvInput' }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cv' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /collaborators/{user_id}/profile:
+    get:
+      tags: [Profile & CV]
+      summary: Public profile of a collaborator
+      x-us: [US-09]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      description: |
+        `email` et `phone_number` ne sont renvoyés que si le demandeur est un délégueur dont une tâche
+        a reçu la candidature de ce collaborateur (sinon ces champs sont absents).
+        Avec `task_id`, ajoute `last_quiz_score` (score lié à cette tâche) et `application_id`
+        (nécessaire pour les boutons Accepter / Nouveau quiz / Refuser).
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: task_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicProfile' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /skills:
+    get:
+      tags: [Skills]
+      summary: Skill reference list (tags for CV and task forms)
+      x-us: [US-08, US-13, US-51]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Skills
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Skill' }
+
+  /me/offers:
+    get:
+      tags: [Offers]
+      summary: List my offers (delegator only)
+      x-us: [US-15]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      description: Trié du plus récent au plus ancien. Ne renvoie jamais les offres d'un autre délégueur.
+      parameters:
+        - name: q
+          in: query
+          description: Search on name and description (case/accent-insensitive, min 2 chars)
+          schema: { type: string, minLength: 2 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/OfferStatus' }
+        - { $ref: '#/components/parameters/Page' }
+        - name: page_size
+          in: query
+          schema: { type: integer, default: 5, minimum: 1, maximum: 50 }
+      responses:
+        '200':
+          description: Page of offers
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/OfferSummary' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /offers:
+    post:
+      tags: [Offers]
+      summary: Create an offer (draft)
+      x-us: [US-10]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OfferInput' }
+      responses:
+        '201':
+          description: Offer created with status `draft`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Offer' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /offers/{offer_id}:
+    parameters:
+      - { $ref: '#/components/parameters/OfferId' }
+    get:
+      tags: [Offers]
+      summary: Offer detail with its tasks (owner only)
+      x-us: [US-16]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: Offer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Offer' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Offers]
+      summary: Edit an offer
+      x-us: [US-44]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OfferInput' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Offer' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /offers/{offer_id}/publish:
+    post:
+      tags: [Offers]
+      summary: Publish an offer (needs at least one complete task)
+      x-us: [US-10]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/OfferId' }
+      responses:
+        '200':
+          description: Published
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Offer' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /offers/{offer_id}/tasks:
+    post:
+      tags: [Tasks]
+      summary: Create a task in an offer (wizard step 1, saved as draft)
+      x-us: [US-11]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/OfferId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskStep1' }
+      responses:
+        '201':
+          description: Draft task created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /tasks/{task_id}:
+    parameters:
+      - { $ref: '#/components/parameters/TaskId' }
+    get:
+      tags: [Tasks]
+      summary: Task detail (owner view, includes quiz status)
+      x-us: [US-16]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: Task
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Tasks]
+      summary: Update a task (wizard steps 1 and 3, partial update)
+      x-us: [US-11, US-13]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      description: |
+        Envoyer seulement les champs de l'étape en cours. Chaque « Suivant » appelle cette route.
+        Le champ optionnel `status: completed` clôture la tâche et date `completed_at`.
+        Aucune autre transition n'est acceptée par cette route (422).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /tasks/{task_id}/publish:
+    post:
+      tags: [Tasks]
+      summary: Publish a task ("Terminer" at the end of the wizard)
+      x-us: [US-11, US-14]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      description: |
+        Refusé (422) si nom, description, deadline future, 1 à 8 compétences, niveau ou budget manquent,
+        ou si le quiz existant est invalide.
+      parameters:
+        - { $ref: '#/components/parameters/TaskId' }
+      responses:
+        '200':
+          description: Published
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /tasks/{task_id}/work-sessions:
+    post:
+      tags: [Tasks]
+      summary: Record work time for a completed task (owner only)
+      x-us: [US-09]
+      x-lot: 3
+      security: [{ cookieAuth: [] }]
+      description: |
+        Le délégueur propriétaire enregistre le temps travaillé par le collaborateur
+        dont la candidature est `accepted` sur cette tâche `completed`.
+        Refusé (409) si la tâche n'est pas `completed`, si la candidature n'est pas
+        `accepted` ou si une session existe déjà pour cette candidature.
+      parameters:
+        - { $ref: '#/components/parameters/TaskId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [collaborator_id, duration_minutes]
+              properties:
+                collaborator_id: { type: string, format: uuid }
+                duration_minutes: { type: integer, minimum: 1 }
+      responses:
+        '201':
+          description: Work session recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  task_id: { type: string, format: uuid }
+                  collaborator_id: { type: string, format: uuid }
+                  duration_minutes: { type: integer }
+                  created_at: { type: string, format: date-time }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /tasks/{task_id}/recommendations:
+    post:
+      tags: [Tasks]
+      summary: Recommend the accepted collaborator of a completed task (owner only)
+      x-us: [US-09]
+      x-lot: 3
+      security: [{ cookieAuth: [] }]
+      description: |
+        Le délégueur propriétaire recommande le collaborateur dont la candidature
+        est `accepted` sur cette tâche `completed`.
+        Refusé (409) si la tâche n'est pas `completed`, si la candidature n'est pas
+        `accepted` ou si cette recommandation existe déjà.
+      parameters:
+        - { $ref: '#/components/parameters/TaskId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [collaborator_id]
+              properties:
+                collaborator_id: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Recommendation recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  task_id: { type: string, format: uuid }
+                  subject_id: { type: string, format: uuid }
+                  created_at: { type: string, format: date-time }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /tasks/{task_id}/attachments:
+    post:
+      tags: [Tasks]
+      summary: Upload an attachment (wizard step 2)
+      x-us: [US-12]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      description: |
+        Formats : jpg, png, pdf, docx, ppt, pptx (vérifiés sur le contenu réel). Max 50 Mo par fichier,
+        250 Mo et 10 fichiers par tâche. Un fichier par requête.
+      parameters:
+        - { $ref: '#/components/parameters/TaskId' }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '201':
+          description: Uploaded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attachment' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /tasks/{task_id}/attachments/{attachment_id}:
+    delete:
+      tags: [Tasks]
+      summary: Remove an attachment
+      x-us: [US-12]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TaskId' }
+        - name: attachment_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Removed }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /attachments/{attachment_id}/download-url:
+    get:
+      tags: [Tasks]
+      summary: Get a signed download link (valid 15 minutes)
+      x-us: [US-12, US-21]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      description: |
+        Le délégueur propriétaire de la tâche ou un collaborateur si la tâche est ouverte
+        ou si sa candidature est acceptée peut obtenir le lien. Le fichier signé reste
+        public pendant 15 minutes.
+      parameters:
+        - name: attachment_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Signed link
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string, format: uri }
+                  expires_at: { type: string, format: date-time }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tasks/{task_id}/quiz:
+    parameters:
+      - { $ref: '#/components/parameters/TaskId' }
+    get:
+      tags: [Quiz]
+      summary: Get the quiz of my task, with correct answers (owner only)
+      x-us: [US-14]
+      x-lot: 2
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: Quiz
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Quiz' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Quiz]
+      summary: Create or replace the quiz (wizard step 4)
+      x-us: [US-14, US-45]
+      x-lot: 2
+      security: [{ cookieAuth: [] }]
+      description: |
+         1 à 30 questions, 2 à 6 options par question, exactement une option `is_correct`.
+         La somme de `duration_seconds` doit rester entre 60 et 3600 secondes (US-45).
+         Refusé (409 `QUIZ_LOCKED`) dès qu'un candidat a passé le quiz.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuizInput' }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Quiz' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /tasks/{task_id}/applications:
+    get:
+      tags: [Applications]
+      summary: Candidates of a task, sorted by quiz score then date (owner only)
+      x-us: [US-16]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TaskId' }
+        - name: include_rejected
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Candidates
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Application' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Applications]
+      summary: Apply to a task (collaborator with a completed profile)
+      x-us: [US-22]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      description: |
+        Sans quiz : candidature `submitted` immédiatement.
+        Avec quiz : candidature `pending_quiz` (invisible du délégueur) et `quiz_attempt` démarré ;
+        elle passe à `submitted` à la fin du quiz.
+        Erreurs : `PROFILE_INCOMPLETE` (403), `ALREADY_APPLIED` (409), `OWN_TASK` (403),
+        `TASK_NOT_OPEN` (409 : clôturée, annulée, complète ou deadline passée).
+      parameters:
+        - { $ref: '#/components/parameters/TaskId' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                motivation_message: { type: string, maxLength: 1000 }
+      responses:
+        '201':
+          description: Application created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  application: { $ref: '#/components/schemas/Application' }
+                  quiz_attempt:
+                    nullable: true
+                    allOf:
+                      - $ref: '#/components/schemas/QuizAttempt'
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /open-tasks:
+    get:
+      tags: [Open tasks]
+      summary: Browse open tasks (collaborator)
+      x-us: [US-20]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      description: |
+        Uniquement les tâches publiées, non annulées, deadline non dépassée, avec au moins une place.
+        Triées de la plus récente à la plus ancienne. Les filtres `skill_ids` se cumulent en « au moins une ».
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: skill_ids
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { type: string, format: uuid }
+        - { $ref: '#/components/parameters/Page' }
+        - name: page_size
+          in: query
+          schema: { type: integer, default: 10, minimum: 1, maximum: 50 }
+      responses:
+        '200':
+          description: Page of open tasks
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/OpenTaskSummary' }
+
+  /open-tasks/{task_id}:
+    get:
+      tags: [Open tasks]
+      summary: Open task detail with delegator reputation
+      x-us: [US-21]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TaskId' }
+      responses:
+        '200':
+          description: Task detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpenTaskDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /applications/{application_id}:
+    delete:
+      tags: [Applications]
+      summary: Withdraw my application (before it is selected)
+      x-us: [US-22]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ApplicationId' }
+      responses:
+        '204': { description: Withdrawn }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /applications/{application_id}/accept:
+    post:
+      tags: [Applications]
+      summary: Select a candidate with the agreed amount (delegator, owner only)
+      x-us: [US-17]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      description: |
+        Opération transactionnelle côté serveur : jamais plus de candidats retenus que de places.
+        Erreur `NO_PLACES_LEFT` (409). Candidature -> `selected`, tâche -> `assigned`.
+      parameters:
+        - { $ref: '#/components/parameters/ApplicationId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agreed_amount]
+              properties:
+                agreed_amount: { type: integer, minimum: 1, example: 45000 }
+      responses:
+        '200':
+          description: Selected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /applications/{application_id}/reject:
+    post:
+      tags: [Applications]
+      summary: Reject a candidate (delegator, owner only)
+      x-us: [US-17]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ApplicationId' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: Rejected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /applications/{application_id}/retest:
+    post:
+      tags: [Applications]
+      summary: Invite the candidate to retake the quiz (once per task)
+      x-us: [US-17]
+      x-lot: 2
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ApplicationId' }
+      responses:
+        '204': { description: Invitation sent }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /applications/{application_id}/respond:
+    post:
+      tags: [Applications]
+      summary: Selected collaborator accepts or declines the task (within 48 h)
+      x-us: [US-18]
+      x-lot: 1
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ApplicationId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [accept, decline] }
+      responses:
+        '200':
+          description: Answer recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /quiz-attempts:
+    post:
+      tags: [Quiz]
+      summary: Start a quiz invitation (candidate)
+      x-us: [US-17, US-23, US-25]
+      x-lot: 2
+      security: [{ cookieAuth: [] }]
+      description: |
+        Démarre une invitation « Nouveau quiz » (tentative 2), créée par
+        `POST /applications/{application_id}/retest`. La tentative 1 démarre déjà
+        avec `POST /tasks/{task_id}/applications` : cette route n'est donc à appeler
+        que depuis le bouton « À passer » de « Mes tests ». Le minuteur est calculé
+        côté serveur à partir des durées des questions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [application_id]
+              properties:
+                application_id: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Invitation started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuizAttempt' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /me/quiz-attempts:
+    get:
+      tags: [Quiz]
+      summary: My tests (done, to take, expired)
+      x-us: [US-25]
+      x-lot: 2
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: Tests, most recent first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/QuizAttemptSummary' }
+
+  /quiz-attempts/{attempt_id}/current-question:
+    get:
+      tags: [Quiz]
+      summary: Current question (resumes after a page reload)
+      x-us: [US-23]
+      x-lot: 2
+      security: [{ cookieAuth: [] }]
+      description: |
+        Le minuteur est calculé par le serveur (`expires_at`). Si le temps est écoulé, le serveur soumet
+        automatiquement et répond 200 avec `completed: true` et le `result`.
+        Les options ne contiennent JAMAIS `is_correct`.
+      parameters:
+        - { $ref: '#/components/parameters/AttemptId' }
+      responses:
+        '200':
+          description: Current state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttemptState' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /quiz-attempts/{attempt_id}/answers:
+    post:
+      tags: [Quiz]
+      summary: Answer the current question (no going back)
+      x-us: [US-23, US-24]
+      x-lot: 2
+      security: [{ cookieAuth: [] }]
+      description: Après la dernière réponse, la tentative est soumise et `result` est renvoyé.
+      parameters:
+        - { $ref: '#/components/parameters/AttemptId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question_id, option_id]
+              properties:
+                question_id: { type: string, format: uuid }
+                option_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Next state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttemptState' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: taskd_session
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    OfferId:
+      name: offer_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    TaskId:
+      name: task_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ApplicationId:
+      name: application_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    AttemptId:
+      name: attempt_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    JobProfileId:
+      name: job_profile_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    BadRequest:
+      description: Malformed request or invalid/expired token
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Not logged in (`UNAUTHENTICATED`) or wrong credentials (`INVALID_CREDENTIALS`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Logged in but not allowed (wrong role, not the owner, suspended)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Resource not found (or hidden from this user)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: Business rule conflict (duplicate, wrong state, no places left...)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ValidationError:
+      description: Invalid fields; `error.details` lists each field with a code
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error:
+              code: VALIDATION_ERROR
+              details:
+                - { field: email, code: INVALID_FORMAT }
+                - { field: password, code: TOO_SHORT }
+    PayloadTooLarge:
+      description: File too large (`FILE_TOO_LARGE`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UnsupportedMedia:
+      description: File type not allowed (`FILE_TYPE_NOT_ALLOWED`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code]
+          properties:
+            code:
+              type: string
+              description: Stable machine code the front translates (e.g. EMAIL_ALREADY_USED, INVALID_CREDENTIALS, ACCOUNT_LOCKED, ACCOUNT_SUSPENDED, PROFILE_INCOMPLETE, ALREADY_APPLIED, NO_PLACES_LEFT, QUIZ_LOCKED, VALIDATION_ERROR)
+              example: EMAIL_ALREADY_USED
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: { type: string, example: email }
+                  code: { type: string, example: INVALID_FORMAT }
+            correlation_id:
+              type: string
+              description: Request id to quote when reporting a bug
+
+    Page:
+      type: object
+      required: [items, page, page_size, total, has_more]
+      properties:
+        items: { type: array, items: {} }
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer }
+        has_more: { type: boolean }
+
+    Role:
+      type: string
+      enum: [delegator, collaborator]
+
+    Money:
+      type: object
+      required: [currency, min, max]
+      properties:
+        currency: { type: string, default: XOF, example: XOF }
+        min: { type: integer, minimum: 1, example: 30000 }
+        max: { type: integer, minimum: 1, example: 60000, description: Must be strictly greater than min }
+
+    RegisterRequest:
+      type: object
+      required: [role, last_name, first_name, phone_number, email, profession, password, accept_cgu]
+      properties:
+        role: { $ref: '#/components/schemas/Role' }
+        last_name: { type: string }
+        first_name: { type: string }
+        phone_number: { type: string, description: International format, example: '+22997000000' }
+        email: { type: string, format: email }
+        profession: { type: string }
+        password: { type: string, format: password, description: 8+ chars, at least one letter and one digit }
+        accept_cgu: { type: boolean, description: Must be true }
+
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        last_name: { type: string }
+        first_name: { type: string }
+        username: { type: string }
+        email: { type: string, format: email }
+        phone_number: { type: string }
+        profession: { type: string }
+        roles:
+          type: array
+          items: { $ref: '#/components/schemas/Role' }
+        profile_completed:
+          type: boolean
+          description: Collaborator only; false -> show the "Profil incomplet" banner
+        avatar_url: { type: string, format: uri, nullable: true }
+        unread_notifications: { type: integer }
+        unread_messages: { type: integer }
+
+    JobProfile:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        rank: { type: integer, description: 1 = title displayed under the name }
+
+    Experience:
+      type: object
+      required: [name, start_date]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        start_date: { type: string, example: '2022-03', description: 'YYYY-MM' }
+        end_date: { type: string, nullable: true, example: '2024-06', description: 'YYYY-MM; null = ongoing' }
+        activity: { type: string }
+
+    CvSkill:
+      type: object
+      required: [skill_id]
+      properties:
+        skill_id: { type: string, format: uuid }
+        name: { type: string, readOnly: true }
+        function: { type: string, description: Role or context of use }
+
+    CvInput:
+      type: object
+      required: [function]
+      properties:
+        function: { type: string }
+        biography: { type: string, maxLength: 2000 }
+        experiences:
+          type: array
+          items: { $ref: '#/components/schemas/Experience' }
+        skills:
+          type: array
+          items: { $ref: '#/components/schemas/CvSkill' }
+
+    Cv:
+      allOf:
+        - $ref: '#/components/schemas/CvInput'
+
+    Skill:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+
+    Review:
+      type: object
+      properties:
+        author_name: { type: string }
+        author_function: { type: string }
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        comment: { type: string }
+        created_at: { type: string, format: date-time }
+
+    PublicProfile:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        full_name: { type: string }
+        title: { type: string }
+        avatar_url: { type: string, nullable: true }
+        completed_tasks_count: { type: integer }
+        recommendations_count: { type: integer }
+        hours_worked: { type: integer }
+        average_rating: { type: number, nullable: true, description: One decimal }
+        reviews_count: { type: integer }
+        last_quiz_score: { type: integer, nullable: true }
+        application_id: { type: string, format: uuid, nullable: true }
+        cv: { $ref: '#/components/schemas/Cv' }
+        reviews:
+          type: array
+          items: { $ref: '#/components/schemas/Review' }
+        email: { type: string, description: Only for an authorized delegator }
+        phone_number: { type: string, description: Only for an authorized delegator }
+
+    OfferStatus:
+      type: string
+      description: Derived from tasks. draft = not published
+      enum: [draft, pending, in_progress, completed]
+
+    OfferInput:
+      type: object
+      required: [name, budget]
+      properties:
+        name: { type: string, minLength: 5, maxLength: 120 }
+        description: { type: string }
+        budget: { $ref: '#/components/schemas/Money' }
+
+    OfferSummary:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        status: { $ref: '#/components/schemas/OfferStatus' }
+        budget: { $ref: '#/components/schemas/Money' }
+        skills:
+          type: array
+          items: { $ref: '#/components/schemas/Skill' }
+        nearest_deadline: { type: string, format: date-time, nullable: true }
+        tasks_count: { type: integer }
+        applications_count: { type: integer }
+        created_at: { type: string, format: date-time }
+
+    Offer:
+      allOf:
+        - $ref: '#/components/schemas/OfferSummary'
+        - type: object
+          properties:
+            available_tasks_count: { type: integer }
+            tasks:
+              type: array
+              items: { $ref: '#/components/schemas/Task' }
+            budget_warning:
+              type: boolean
+              description: true if the sum of task max budgets exceeds the offer max (non blocking)
+
+    TaskStatus:
+      type: string
+      enum: [draft, published, assigned, in_progress, delivered, completed, cancelled, disputed]
+
+    Level:
+      type: string
+      enum: [beginner, intermediate, advanced, expert]
+
+    TaskStep1:
+      type: object
+      required: [name, description, deadline]
+      properties:
+        name: { type: string, minLength: 5, maxLength: 120, description: Unique within the offer }
+        description: { type: string, minLength: 30, maxLength: 5000 }
+        deadline: { type: string, format: date-time, description: At least tomorrow, compared in UTC }
+
+    TaskUpdate:
+      type: object
+      description: All fields optional (partial update by wizard step)
+      properties:
+        name: { type: string }
+        description: { type: string }
+        deadline: { type: string, format: date-time }
+        skill_ids:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items: { type: string, format: uuid }
+        required_level: { $ref: '#/components/schemas/Level' }
+        budget: { $ref: '#/components/schemas/Money' }
+        places_count: { type: integer, minimum: 1, default: 1 }
+        status:
+          type: string
+          enum: [completed]
+          description: Clôture la tâche ; toute autre valeur est rejetée.
+
+    Attachment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        type: { type: string, example: application/pdf }
+        size: { type: integer, description: Bytes }
+
+    Task:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        offer_id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        deadline: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/TaskStatus' }
+        required_level: { $ref: '#/components/schemas/Level' }
+        budget: { $ref: '#/components/schemas/Money' }
+        places_count: { type: integer }
+        places_left: { type: integer }
+        skills:
+          type: array
+          items: { $ref: '#/components/schemas/Skill' }
+        attachments:
+          type: array
+          items: { $ref: '#/components/schemas/Attachment' }
+        has_quiz: { type: boolean }
+        applications_count: { type: integer }
+
+    OpenTaskSummary:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string, description: Truncated }
+        skills:
+          type: array
+          items: { $ref: '#/components/schemas/Skill' }
+        budget: { $ref: '#/components/schemas/Money' }
+        deadline: { type: string, format: date-time }
+        delegator_name: { type: string }
+        already_applied: { type: boolean }
+
+    OpenTaskDetail:
+      allOf:
+        - $ref: '#/components/schemas/OpenTaskSummary'
+        - type: object
+          properties:
+            description: { type: string, description: Full text }
+            required_level: { $ref: '#/components/schemas/Level' }
+            places_left: { type: integer }
+            attachments:
+              type: array
+              items: { $ref: '#/components/schemas/Attachment' }
+            has_quiz: { type: boolean }
+            quiz_questions_count: { type: integer }
+            delegator_average_rating: { type: number, nullable: true }
+            delegator_reviews_count: { type: integer }
+            delegator_reviews:
+              type: array
+              items: { $ref: '#/components/schemas/Review' }
+
+    ApplicationStatus:
+      type: string
+      enum: [pending_quiz, submitted, selected, accepted, rejected, declined, withdrawn, expired]
+
+    Application:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        task_id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/ApplicationStatus' }
+        motivation_message: { type: string, nullable: true }
+        applied_at: { type: string, format: date-time }
+        quiz_score: { type: integer, nullable: true, minimum: 0, maximum: 100 }
+        agreed_amount: { type: integer, nullable: true }
+        respond_before: { type: string, format: date-time, nullable: true, description: 48 h deadline after selection }
+        candidate:
+          type: object
+          properties:
+            user_id: { type: string, format: uuid }
+            full_name: { type: string }
+            title: { type: string }
+            avatar_url: { type: string, nullable: true }
+            average_rating: { type: number, nullable: true }
+            reviews_count: { type: integer }
+            bio_excerpt: { type: string }
+
+    QuizOptionInput:
+      type: object
+      required: [label, is_correct]
+      properties:
+        label: { type: string }
+        is_correct: { type: boolean }
+
+    QuizQuestionInput:
+      type: object
+      required: [statement, options]
+      properties:
+        statement: { type: string, minLength: 10, maxLength: 500 }
+        duration_seconds: { type: integer, minimum: 1, default: 60, description: "La somme des durées du quiz doit rester entre 60 et 3600 secondes." }
+        options:
+          type: array
+          minItems: 2
+          maxItems: 6
+          items: { $ref: '#/components/schemas/QuizOptionInput' }
+
+    QuizInput:
+      type: object
+      required: [title, questions]
+      properties:
+        title: { type: string }
+        questions:
+          type: array
+          minItems: 1
+          maxItems: 30
+          items: { $ref: '#/components/schemas/QuizQuestionInput' }
+
+    Quiz:
+      allOf:
+        - $ref: '#/components/schemas/QuizInput'
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            locked: { type: boolean, description: true once a candidate has taken it }
+
+    QuizAttempt:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        task_id: { type: string, format: uuid }
+        questions_count: { type: integer }
+        started_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time, description: Server clock; the front only displays the countdown }
+
+    QuizAttemptSummary:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        task_name: { type: string }
+        offer_name: { type: string }
+        status: { type: string, enum: [to_take, completed, expired] }
+        score: { type: integer, nullable: true }
+        date: { type: string, format: date-time }
+
+    QuizQuestionPublic:
+      type: object
+      description: Never contains the correct answer
+      properties:
+        id: { type: string, format: uuid }
+        position: { type: integer }
+        statement: { type: string }
+        options:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              label: { type: string }
+
+    QuizResult:
+      type: object
+      properties:
+        score: { type: integer, minimum: 0, maximum: 100, description: Server-computed percentage }
+        threshold: { type: integer, example: 50, description: Indicative only }
+
+    AttemptState:
+      type: object
+      properties:
+        completed: { type: boolean }
+        current_index: { type: integer, description: 1-based, for the "Quiz 9/15" counter }
+        questions_count: { type: integer }
+        expires_at: { type: string, format: date-time }
+        question:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/QuizQuestionPublic'
+        result:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/QuizResult'

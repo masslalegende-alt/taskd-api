@@ -1,0 +1,22 @@
+# Base PostgreSQL locale pour le développement.
+# Démarrage : docker compose up -d
+services:
+  db:
+    image: postgres:16
+    container_name: taskd-db
+    environment:
+      POSTGRES_USER: taskd
+      POSTGRES_PASSWORD: taskd      # développement uniquement
+      POSTGRES_DB: taskd
+    ports:
+      - "5432:5432"
+    volumes:
+      - taskd_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taskd -d taskd"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  taskd_pgdata:
