@@ -20,8 +20,9 @@ suivante, à le déployer automatiquement sur un serveur Ubuntu.
 - **Clé de déploiement GitHub** : clé SSH qui permet au serveur de lire un dépôt
   privé. Elle ne sert pas à connecter GitHub Actions au serveur.
 
-À ce jour, la **CI du backend fonctionne**. Le CD et le déploiement complet de
-TaskD ne sont pas encore configurés.
+À ce jour, la **CI du backend fonctionne**. Le commit `2d7fdd3` a été poussé sur
+`main`, vérifié par GitHub Actions et récupéré sur le serveur. Le CD et le
+déploiement complet de TaskD ne sont pas encore configurés.
 
 ## 2. Architecture visée
 
@@ -97,7 +98,18 @@ Le push a réussi. Le modèle `.gitignore` exclut les fichiers `.env` ; seuls le
 fichiers `.env.example` sans secrets sont versionnés. Une clé SSH dédiée a
 ensuite été ajoutée au dépôt et testée depuis le serveur : GitHub a confirmé
 l'accès à `masslalegende-alt/taskd-api`. Le clone complet est maintenant présent
-dans `~/groupe-2/taskd-api`, sur `main`, sans changement local.
+dans `~/groupe-2/taskd-api`, sur `main`, au commit `2d7fdd3`.
+
+Pour récupérer cette mise à jour, la clé privée du serveur a été fournie
+explicitement à SSH, car aucun agent SSH n'était actif :
+
+```bash
+GIT_SSH_COMMAND='ssh -i ~/.ssh/taskd_api_readonly -o IdentitiesOnly=yes' git pull --ff-only origin main
+```
+
+La demande de phrase secrète de cette clé est normale lors de cette connexion
+interactive. Cette clé sert au serveur pour lire GitHub ; elle ne permet pas à
+GitHub Actions de se connecter au serveur.
 
 ## 4. CI backend mise en place
 
@@ -127,6 +139,10 @@ Le premier lancement GitHub Actions du commit `fef3c8614efc2dad261f4d2f88176918a
 a terminé avec succès :
 
 <https://github.com/masslalegende-alt/taskd-api/actions/runs/49690687139>
+
+La CI du commit `2d7fdd3` a également terminé avec succès :
+
+<https://github.com/masslalegende-alt/taskd-api/actions/runs/49696409975>
 
 Les tests e2e et les tests d'intégration nécessitant PostgreSQL ne sont pas
 encore exécutés par cette CI. La CI valide donc les contrôles, tests unitaires
@@ -177,16 +193,47 @@ aucun conteneur. Avant d'ajouter le CD, il faut encore :
 7. configurer un domaine et HTTPS pour l'authentification en production.
 
 Le fichier Compose backend expose maintenant la passerelle sur `3013:8080` et
-utilise le nom de projet `groupe-2` dans le guide de commandes. Sa configuration
-a été validée localement avec le modèle `.env.example`, mais elle n'a pas encore
-été démarrée ni vérifiée sur le VPS. La base de données reste prévue pour être
-accessible uniquement dans le réseau Docker.
+utilise le nom de projet `groupe-2` dans les commandes. Sur le VPS, la commande
+suivante a terminé sans erreur avec le modèle `.env.example` :
+
+```bash
+docker compose -p groupe-2 --env-file deploy/.env.example -f deploy/compose.yml config --quiet
+```
+
+Cette vérification valide la configuration Compose, mais ne construit pas les
+images et ne démarre aucun conteneur. Le fichier `deploy/.env` avec de vrais
+secrets n'est pas encore prêt ; les domaines et HTTPS restent à décider. La
+base de données reste prévue pour être accessible uniquement dans le réseau
+Docker.
 
 L'authentification utilise un cookie sécurisé en production. Une mise en ligne
 par IP en HTTP ne constitue donc pas une configuration de production complète ;
 le domaine et HTTPS restent à décider.
 
-## 7. Observer le déploiement quand il sera prêt
+## 7. Adapter le guide du formateur au groupe 2
+
+Le guide fourni par le formateur décrit une chaîne complète avec deux branches,
+deux environnements, des ports dédiés, une sauvegarde de la base et un retour
+arrière. C'est une référence utile, mais plusieurs valeurs et étapes décrivent
+un autre groupe et ne doivent pas être reprises telles quelles.
+
+| Sujet                          | Situation réelle du groupe 2                                                                                                                                                                                                                                              |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Branches et automatisation     | Le dépôt backend utilise actuellement `main` seulement. La CI vérifie les push et les pull requests vers `main`, mais aucun job CD ne déploie sur le serveur. La branche `develop` et les environnements séparés ne sont pas configurés.                                  |
+| Nom de projet et ports         | Les commandes utilisent `groupe-2`. La passerelle API est prévue sur `3013`; le site est prévu sur `3012`. Les ports `3000` à `3003` du guide formateur ne sont pas nos ports de déploiement. PostgreSQL n'est pas publié sur l'hôte.                                     |
+| Clés SSH                       | La clé dédiée utilisée par le serveur pour accéder au dépôt GitHub est distincte de la future clé permettant à GitHub Actions d'accéder au serveur. Cette dernière n'est pas configurée. Ne jamais copier une clé privée dans le dépôt ou le chat.                        |
+| Domaine et pare-feu            | Les URL du site et de l'API ne sont pas encore décidées. Sur ce serveur partagé, ne pas modifier le pare-feu, Nginx ou les services d'autres groupes sans accord de l'administrateur. La joignabilité externe des ports devra être vérifiée avec lui.                     |
+| Base et reprise après incident | La configuration prévoit les migrations, mais une sauvegarde automatique avant migration, une vérification de santé intégrée au CD et une procédure de retour à la version précédente restent à concevoir et tester.                                                      |
+| Tests et couverture            | Les commandes et seuils de couverture du guide formateur sont propres à son autre configuration. Notre CI exécute les tests unitaires et les builds décrits plus haut ; elle ne lance pas encore les tests d'intégration PostgreSQL ni n'impose ces seuils de couverture. |
+| Frontend                       | `marcelalle-dev/tasd_frontend` est le dépôt retenu et son build a été vérifié sur le serveur. Son workflow CI, son conteneur et son intégration à Compose restent à préparer.                                                                                             |
+
+Avant d'activer le CD, il reste donc à décider les domaines HTTPS, intégrer le
+frontend, créer `deploy/.env` uniquement sur le serveur, préparer un accès
+GitHub Actions-vers-serveur séparé, puis tester sauvegarde, santé et retour
+arrière. La configuration Compose a été validée sur le VPS, mais aucun conteneur
+TaskD n'a encore été démarré sur ce serveur.
+
+## 8. Observer le déploiement quand il sera prêt
 
 Après configuration du fichier `.env` et démarrage du projet avec le nom
 Compose `groupe-2`, les commandes suivantes permettront de surveiller **les
@@ -203,14 +250,15 @@ curl http://localhost:3013/health
 `stats` montre leur consommation de ressources. Dans GitHub, l'onglet
 **Actions** affiche l'état des vérifications CI.
 
-## 8. Résumé à présenter au professeur
+## 9. Résumé à présenter au professeur
 
 > Nous avons préparé un serveur Ubuntu avec Docker Compose, séparé les clés
 > d'accès aux dépôts privés, publié le backend complet dans un dépôt GitHub
 > privé et configuré GitHub Actions pour contrôler les trois services backend.
 > Sur chaque push vers `main`, GitHub installe les dépendances verrouillées,
-> lance les vérifications, les tests unitaires et les builds. Le premier
-> workflow a réussi. Le déploiement automatique sur le serveur et la pipeline
-> frontend restent les prochaines étapes : il faut d'abord confirmer le dépôt
-> frontend officiel, préparer l'accès SSH réservé au déploiement, adapter les
-> ports et configurer HTTPS.
+> lance les vérifications, les tests unitaires et les builds. La CI a réussi
+> sur le commit `2d7fdd3`, et la configuration Compose a été vérifiée sur le
+> VPS sans lancer de conteneur. Le dépôt frontend officiel est identifié, mais
+> sa CI et son intégration au déploiement restent à préparer. Le CD backend,
+> les domaines HTTPS, l'accès SSH réservé au déploiement, les sauvegardes et le
+> retour arrière ne sont pas encore en place.
