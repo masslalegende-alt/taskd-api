@@ -2,7 +2,7 @@
 
 > Fichier tenu à jour par l'agent à la fin de chaque étape. C'est la MÉMOIRE du projet : l'agent ne se souvient pas des conversations passées, il se souvient de ce fichier.
 
-Dernière mise à jour : 2026-12-07
+Dernière mise à jour : 2026-12-16
 Périmètre : backend uniquement. `auth-service` est intégré au dépôt racine depuis le 2026-11-27 ; `identity-service` reste à créer (code équivalent dans `auth-service`) ; `offer-service` contient les routes des étapes 8 à 13 ; `taskd-db` est la base partagée.
 
 ## Suivi des étapes
@@ -37,8 +37,9 @@ Périmètre : backend uniquement. `auth-service` est intégré au dépôt racine
 | 21 | Coordonnées du profil public pour un délégueur autorisé | Fait | build auth OK, 25 unitaires et 27 e2e ; offer typecheck OK et 96 tests ; route interne de contact testée | |
 | 22 | Chargement du `.env` au démarrage de auth-service | Fait | build OK, 30 tests unitaires et 27 tests e2e au vert ; serveur HTTP 200 sur le port 3001 | |
 | 23 | Vérification de compatibilité avec tasd_frontend | Fait | passerelle **permanente** `backend_TaskD/gateway` sur 8080 (remplace la passerelle temporaire de l'étape BX, arrêtée le 2026-12-01) ; les 38 chemins du contrat sont routés sans trou ; test HTTP via 8080 : login 200, `GET /me` 200, `GET /me/offers` 200, `GET /skills` 200, `GET /offers/{id}` 200, chemin inconnu 404 `NOT_FOUND` ; **test navigateur** : login `kofi` sur `localhost:3000` → `/dashboard/offers` avec `GET /api/v1/me/offers` 200 (2 appels), zéro erreur console | |
-| D1 | Préparation du déploiement : dépôts GitHub séparés | En cours | dépôts privés `taskd-api` et `taskd-web` créés sous le compte `masslalegende-alt` ; dossiers locaux réunis sous `C:\Users\ADMIN\Desktop\TaskD\taskd-api` et `C:\Users\ADMIN\Desktop\TaskD\taskd-web` ; chaque sous-dossier possède son propre dépôt Git, remote `origin` et branche locale `main` ; les dossiers `node_modules`, `.next`, `.git` et les fichiers `.env*` locaux n'ont pas été copiés | |
+| D1 | Préparation du déploiement : dépôts GitHub séparés | En cours | dépôts privés `taskd-api` et `taskd-web` créés sous le compte `masslalegende-alt` ; le code backend local est poussé sur `taskd-api` branche `main` ; le dépôt frontend et son pipeline restent à préparer pour le déploiement complet | |
 | D2 | Dockerfiles et composition du backend | À vérifier | Dockerfiles Node 24.13.0 et pnpm 12.14.0 ajoutés pour auth-service, offer-service et gateway ; scripts de dépendances contrôlés via `allowBuilds` (esbuild autorisé, @scarf/scarf refusé) ; `.dockerignore` ajouté à chaque service ; Compose garde PostgreSQL privé, applique les migrations via un outil ponctuel et configure les rôles limités `identity_service` et `offer_service` avant d'exposer la passerelle sur le port hôte 3003 ; modèle `.env` ignoré par Git et guide PowerShell ajoutés ; installations et builds locaux réussis ; build des images bloqué jusqu'au démarrage de Docker Desktop | |
+| D3 | CI backend avec GitHub Actions | En cours | workflow `.github/workflows/backend-ci.yml` ajouté pour lint/typecheck, tests unitaires et build des trois services sur push/PR vers `main` ; validations locales réussies ; exécution GitHub Actions à vérifier après push du workflow ; tests d'intégration avec PostgreSQL non inclus à ce stade | |
 
 États possibles : À faire, En cours, À vérifier, Fait, Bloqué.
 
