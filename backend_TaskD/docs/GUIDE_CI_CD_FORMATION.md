@@ -34,10 +34,10 @@ backend complet :
 - `taskd-db` : PostgreSQL, migrations et données de développement ;
 - `deploy` : Docker Compose et modèles de configuration.
 
-Le projet utilise un dépôt frontend séparé. Le frontend actuellement cloné sur
-le serveur est `marcelalle-dev/tasd_frontend`. Deux dépôts frontend ont été
-mentionnés pendant la préparation ; le binôme doit confirmer lequel est la
-source officielle à déployer.
+Le dépôt frontend retenu pour ce déploiement est
+`marcelalle-dev/tasd_frontend`, celui qui a été cloné et vérifié sur le serveur.
+Le dossier local `taskd-web` pointe vers un autre dépôt et ne sera pas utilisé
+pour ce déploiement.
 
 La répartition de ports envisagée sur le serveur est :
 
@@ -151,16 +151,16 @@ clone est donc réussie pour le lint et le build.
 
 Le dépôt GitHub `marcelalle-dev/tasd_frontend` ne contient pas encore de
 workflow GitHub Actions. La CI automatisée du frontend n'est donc pas en place.
-De plus, le dossier frontend local `taskd-web` pointe vers un autre dépôt
-(`masslalegende-alt/taskd-web`) : le binôme doit confirmer lequel est la source
-officielle à déployer avant de créer une nouvelle copie ou un nouveau dépôt.
+Le dossier local `taskd-web` pointe vers un autre dépôt
+(`masslalegende-alt/taskd-web`) et n'est pas la source retenue pour le
+déploiement prévu.
 
 ## 6. Pourquoi le CD n'est pas encore activé
 
 La CI backend vérifie le code, mais ne se connecte pas au serveur et ne lance
 aucun conteneur. Avant d'ajouter le CD, il faut encore :
 
-1. faire confirmer le dépôt frontend officiel et préparer sa CI ;
+1. préparer la CI du dépôt frontend retenu, `marcelalle-dev/tasd_frontend` ;
 2. ajouter une clé SSH dédiée pour que GitHub Actions se connecte au serveur ;
    cette clé est différente des clés utilisées par le serveur pour lire GitHub ;
 3. décider quel utilisateur Linux limité sera utilisé pour le déploiement ;
