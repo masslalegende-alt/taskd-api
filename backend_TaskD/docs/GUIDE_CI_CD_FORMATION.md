@@ -20,7 +20,7 @@ suivante, à le déployer automatiquement sur un serveur Ubuntu.
 - **Clé de déploiement GitHub** : clé SSH qui permet au serveur de lire un dépôt
   privé. Elle ne sert pas à connecter GitHub Actions au serveur.
 
-À ce jour, la **CI du backend fonctionne**. Le commit `2d7fdd3` a été poussé sur
+À ce jour, la **CI du backend fonctionne**. Le commit `583f3b8` a été poussé sur
 `main`, vérifié par GitHub Actions et récupéré sur le serveur. Le CD et le
 déploiement complet de TaskD ne sont pas encore configurés.
 
@@ -144,6 +144,11 @@ La CI du commit `2d7fdd3` a également terminé avec succès :
 
 <https://github.com/masslalegende-alt/taskd-api/actions/runs/49696409975>
 
+La CI du commit `583f3b8`, qui corrige les Dockerfiles, a aussi terminé avec
+succès :
+
+<https://github.com/masslalegende-alt/taskd-api/actions/runs/49742636789>
+
 Les tests e2e et les tests d'intégration nécessitant PostgreSQL ne sont pas
 encore exécutés par cette CI. La CI valide donc les contrôles, tests unitaires
 et builds définis dans le workflow, pas encore tous les scénarios avec une
@@ -207,12 +212,12 @@ base de données reste prévue pour être accessible uniquement dans le réseau
 Docker.
 
 Le premier essai de construction des images sur le VPS a échoué pendant
-`pnpm install` avec `ERR_PNPM_IGNORED_BUILDS`. Les fichiers
-`pnpm-workspace.yaml`, qui contiennent les règles `allowBuilds`, n'étaient pas
-copiés dans les images avant l'installation des dépendances. Les trois
-Dockerfiles ont été corrigés localement pour les copier ; il reste à publier
-ce correctif puis à relancer le build sur le VPS. Aucun conteneur TaskD n'a été
-démarré pendant cet essai.
+`pnpm install` avec `ERR_PNPM_IGNORED_BUILDS`. Les Dockerfiles ne copiaient pas
+`pnpm-workspace.yaml`, qui contient les règles `allowBuilds`, avant
+l'installation des dépendances. Le correctif a été publié dans le commit
+`583f3b8`, puis récupéré sur le VPS. Le build Compose s'est ensuite terminé avec
+succès pour les images `groupe-2-auth-service`, `groupe-2-offer-service` et
+`groupe-2-gateway` (environ 73 secondes). Aucun conteneur TaskD n'a été démarré.
 
 L'authentification utilise un cookie sécurisé en production. Une mise en ligne
 par IP en HTTP ne constitue donc pas une configuration de production complète ;
@@ -225,15 +230,15 @@ deux environnements, des ports dédiés, une sauvegarde de la base et un retour
 arrière. C'est une référence utile, mais plusieurs valeurs et étapes décrivent
 un autre groupe et ne doivent pas être reprises telles quelles.
 
-| Sujet                            | Situation réelle du groupe 2                                                                                                                                                                                                                                                                                               |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Branches et automatisation       | Le dépôt backend utilise actuellement `main` seulement. La CI vérifie les push et les pull requests vers `main`, mais aucun job CD ne déploie sur le serveur. La branche `develop` et les environnements séparés ne sont pas configurés.                                                                                   |
-| Nom de projet et ports           | Les commandes utilisent `groupe-2`. La passerelle API est prévue sur `3013`; le site est prévu sur `3012`. Les ports `3000` à `3003` du guide formateur ne sont pas nos ports de déploiement. PostgreSQL n'est pas publié sur l'hôte.                                                                                      |
-| Clés SSH                         | La clé dédiée utilisée par le serveur pour accéder au dépôt GitHub est distincte de la future clé permettant à GitHub Actions d'accéder au serveur. Cette dernière n'est pas configurée. Ne jamais copier une clé privée dans le dépôt ou le chat.                                                                         |
-| Domaine et pare-feu              | Les URL du site et de l'API ne sont pas encore décidées. Sur ce serveur partagé, ne pas modifier le pare-feu, Nginx ou les services d'autres groupes sans accord de l'administrateur. La joignabilité externe des ports devra être vérifiée avec lui.                                                                      |
-| Images et reprise après incident | Le premier build VPS a révélé l'absence de `pnpm-workspace.yaml` dans les images ; les Dockerfiles sont corrigés localement, en attente de rebuild. Une sauvegarde automatique avant migration, une vérification de santé intégrée au CD et une procédure de retour à la version précédente restent à concevoir et tester. |
-| Tests et couverture              | Les commandes et seuils de couverture du guide formateur sont propres à son autre configuration. Notre CI exécute les tests unitaires et les builds décrits plus haut ; elle ne lance pas encore les tests d'intégration PostgreSQL ni n'impose ces seuils de couverture.                                                  |
-| Frontend                         | `marcelalle-dev/tasd_frontend` est le dépôt retenu et son build a été vérifié sur le serveur. Son workflow CI, son conteneur et son intégration à Compose restent à préparer.                                                                                                                                              |
+| Sujet                            | Situation réelle du groupe 2                                                                                                                                                                                                                                                                                |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Branches et automatisation       | Le dépôt backend utilise actuellement `main` seulement. La CI vérifie les push et les pull requests vers `main`, mais aucun job CD ne déploie sur le serveur. La branche `develop` et les environnements séparés ne sont pas configurés.                                                                    |
+| Nom de projet et ports           | Les commandes utilisent `groupe-2`. La passerelle API est prévue sur `3013`; le site est prévu sur `3012`. Les ports `3000` à `3003` du guide formateur ne sont pas nos ports de déploiement. PostgreSQL n'est pas publié sur l'hôte.                                                                       |
+| Clés SSH                         | La clé dédiée utilisée par le serveur pour accéder au dépôt GitHub est distincte de la future clé permettant à GitHub Actions d'accéder au serveur. Cette dernière n'est pas configurée. Ne jamais copier une clé privée dans le dépôt ou le chat.                                                          |
+| Domaine et pare-feu              | Les URL du site et de l'API ne sont pas encore décidées. Sur ce serveur partagé, ne pas modifier le pare-feu, Nginx ou les services d'autres groupes sans accord de l'administrateur. La joignabilité externe des ports devra être vérifiée avec lui.                                                       |
+| Images et reprise après incident | Les trois images backend ont été construites avec succès sur le VPS après correction des Dockerfiles. Aucun service n'a été démarré. Une sauvegarde automatique avant migration, une vérification de santé intégrée au CD et une procédure de retour à la version précédente restent à concevoir et tester. |
+| Tests et couverture              | Les commandes et seuils de couverture du guide formateur sont propres à son autre configuration. Notre CI exécute les tests unitaires et les builds décrits plus haut ; elle ne lance pas encore les tests d'intégration PostgreSQL ni n'impose ces seuils de couverture.                                   |
+| Frontend                         | `marcelalle-dev/tasd_frontend` est le dépôt retenu et son build a été vérifié sur le serveur. Son workflow CI, son conteneur et son intégration à Compose restent à préparer.                                                                                                                               |
 
 Avant d'activer le CD, il reste donc à décider les domaines HTTPS, intégrer le
 frontend, créer `deploy/.env` uniquement sur le serveur, préparer un accès
