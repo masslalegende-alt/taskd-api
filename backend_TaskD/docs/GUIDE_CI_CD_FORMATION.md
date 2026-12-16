@@ -194,7 +194,8 @@ aucun conteneur. Avant d'ajouter le CD, il faut encore :
 5. publier la passerelle sur le port hôte 3013, puis vérifier que le port est
    accessible depuis l'extérieur sans ouvrir les ports des services internes ;
 6. préparer le conteneur frontend sur le port 3012 et l'intégrer à
-   l'orchestration ;
+   l'orchestration — Dockerfile, standalone Next.js et CI frontend sont
+   maintenant préparés dans le dépôt `marcelalle-dev/tasd_frontend` ;
 7. configurer un domaine et HTTPS pour l'authentification en production.
 
 Le fichier Compose backend expose maintenant la passerelle sur `3013:8080` et

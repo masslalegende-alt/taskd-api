@@ -54,6 +54,11 @@ docker compose -p groupe-2 --env-file deploy\.env -f deploy\compose.yml ps
 La passerelle est publiée sur le port `3013`. Le port PostgreSQL `5432` n'est
 pas publié sur la machine hôte.
 
+Le site est publié sur le port `3012`. Son contexte Docker attend le clone
+`~/groupe-2/tasd_frontend` à côté du dépôt `~/groupe-2/taskd-api`. Le build
+utilise `TASKD_API_ORIGIN=http://gateway:8080`, l'adresse interne de la
+passerelle dans le réseau Compose.
+
 ## 5. Vérifier la passerelle
 
 ```powershell
