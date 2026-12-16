@@ -76,11 +76,12 @@ chaque dépôt privé distinct nécessite donc son propre accès. Seule la clé
 publique se transmet au propriétaire du dépôt ; le fichier sans `.pub` reste
 privé sur le serveur.
 
-Le dépôt `TaskD-backend` cloné au début contient un service d'authentification
+Le dépôt `TaskD-backend` cloné au début contenait un service d'authentification
 NestJS isolé. Son README précise que les comptes et les sessions sont conservés
 en mémoire et disparaissent au redémarrage. Ce dépôt n'est donc pas le backend
-complet visé par ce guide. Il a été laissé sur le serveur et aucun conteneur
-TaskD n'a été démarré depuis ce dépôt.
+complet visé par ce guide. Après vérification que son clone local était propre,
+le dossier correspondant sur le serveur a été supprimé ; le dépôt GitHub n'a
+pas été supprimé.
 
 ### Dépôt backend complet
 
@@ -93,7 +94,10 @@ git push -u origin main
 ```
 
 Le push a réussi. Le modèle `.gitignore` exclut les fichiers `.env` ; seuls les
-fichiers `.env.example` sans secrets sont versionnés.
+fichiers `.env.example` sans secrets sont versionnés. Une clé SSH dédiée a
+ensuite été ajoutée au dépôt et testée depuis le serveur : GitHub a confirmé
+l'accès à `masslalegende-alt/taskd-api`. Le clone complet est maintenant présent
+dans `~/groupe-2/taskd-api`, sur `main`, sans changement local.
 
 ## 4. CI backend mise en place
 
@@ -166,15 +170,17 @@ aucun conteneur. Avant d'ajouter le CD, il faut encore :
 3. décider quel utilisateur Linux limité sera utilisé pour le déploiement ;
 4. créer `deploy/.env` directement sur le serveur avec des secrets réels, sans
    les committer ni les transmettre dans le chat ;
-5. modifier le port hôte de la passerelle dans Compose : il est actuellement
-   configuré sur 3003, déjà utilisé sur ce serveur ; le port prévu est 3013 ;
+5. publier la passerelle sur le port hôte 3013, puis vérifier que le port est
+   accessible depuis l'extérieur sans ouvrir les ports des services internes ;
 6. préparer le conteneur frontend sur le port 3012 et l'intégrer à
    l'orchestration ;
 7. configurer un domaine et HTTPS pour l'authentification en production.
 
-Le fichier Compose backend actuel expose la passerelle sur `3003:8080`. Cette
-configuration n'a pas encore été modifiée ni démarrée sur le VPS. La base de
-données reste prévue pour être accessible uniquement dans le réseau Docker.
+Le fichier Compose backend expose maintenant la passerelle sur `3013:8080` et
+utilise le nom de projet `groupe-2` dans le guide de commandes. Sa configuration
+a été validée localement avec le modèle `.env.example`, mais elle n'a pas encore
+été démarrée ni vérifiée sur le VPS. La base de données reste prévue pour être
+accessible uniquement dans le réseau Docker.
 
 L'authentification utilise un cookie sécurisé en production. Une mise en ligne
 par IP en HTTP ne constitue donc pas une configuration de production complète ;
@@ -190,6 +196,7 @@ services TaskD**. Elles ne sont à lancer qu'une fois le déploiement configuré
 docker compose --env-file deploy/.env -p groupe-2 -f deploy/compose.yml ps
 docker compose --env-file deploy/.env -p groupe-2 -f deploy/compose.yml logs -f --tail 100
 docker stats --filter name=groupe-2
+curl http://localhost:3013/health
 ```
 
 `ps` affiche l'état des conteneurs, `logs` montre les messages des services et
