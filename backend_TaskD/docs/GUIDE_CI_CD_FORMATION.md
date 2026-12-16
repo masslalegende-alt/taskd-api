@@ -145,11 +145,15 @@ Résultat rapporté : **0 vulnérabilité dans les dépendances de production**.
 L'installation initiale avait signalé des vulnérabilités dans l'ensemble des
 dépendances, notamment de développement ; aucun `npm audit fix` n'a été lancé.
 
+Les commandes `npm run lint` et `npm run build` ont ensuite réussi sur ce clone.
+Next.js a compilé le site et généré les 14 routes. La vérification locale du
+clone est donc réussie pour le lint et le build.
+
 Le dépôt GitHub `marcelalle-dev/tasd_frontend` ne contient pas encore de
-workflow GitHub Actions. Les commandes `npm run lint` et `npm run build` n'ont
-pas été vérifiées dans cette étape. Il faut donc considérer la vérification du
-frontend comme **partielle**, et faire confirmer au binôme le dépôt frontend
-officiel avant d'ajouter sa CI/CD.
+workflow GitHub Actions. La CI automatisée du frontend n'est donc pas en place.
+De plus, le dossier frontend local `taskd-web` pointe vers un autre dépôt
+(`masslalegende-alt/taskd-web`) : le binôme doit confirmer lequel est la source
+officielle à déployer avant de créer une nouvelle copie ou un nouveau dépôt.
 
 ## 6. Pourquoi le CD n'est pas encore activé
 
